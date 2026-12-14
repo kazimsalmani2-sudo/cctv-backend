@@ -1,15 +1,8 @@
-"""Comprehensive Phase 1 & Phase 2 integration tests for VisionPulse."""
-
-from __future__ import annotations
-
+"""Storage, validation, processing and analytics tests."""
 from pathlib import Path
 
 import cv2
-import numpy as np
-import pytest
 
-
-from backend import api
 from backend import (
     analytics,
     config_manager,
@@ -21,38 +14,6 @@ from backend import (
 )
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-
-
-def _make_sample_video_bytes(tmp_path: Path, filename: str = "sample_cctv.mp4", frames: int = 12) -> bytes:
-    """Create a synthetic CCTV video with a moving bright rectangle."""
-    out = tmp_path / filename
-    writer = cv2.VideoWriter(str(out), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (320, 240))
-    assert writer.isOpened()
-    for i in range(frames):
-        frame = np.full((240, 320, 3), 24, dtype=np.uint8)
-        x = 20 + i * 18
-        cv2.rectangle(frame, (x, 60), (x + 55, 160), (235, 220, 180), -1)
-        writer.write(frame)
-    writer.release()
-    return out.read_bytes()
-
-
-@pytest.fixture()
-def isolated_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Isolate all VisionPulse backend storage paths inside tmp_path."""
-    data_dir = tmp_path / "data"
-    monkeypatch.setattr(config_manager, "DATA_DIR", data_dir)
-    monkeypatch.setattr(config_manager, "UPLOADS_DIR", data_dir / "uploads")
-    monkeypatch.setattr(config_manager, "PROCESSED_DIR", data_dir / "processed")
-    monkeypatch.setattr(config_manager, "EXPORTS_DIR", data_dir / "exports")
-    monkeypatch.setattr(config_manager, "SETTINGS_PATH", data_dir / "settings.json")
-    monkeypatch.setattr(config_manager, "APP_STATE_PATH", data_dir / "app_state.json")
-    monkeypatch.setattr(config_manager, "NOTIFICATIONS_PATH", data_dir / "notifications.json")
-    api.bootstrap()
-    return data_dir
-
-
 def test_bootstrap_initializes_data_files(isolated_data_dir: Path) -> None:
     """Ensure bootstrap creates all required CSVs, directories, and settings.json."""
     for folder in ("uploads", "processed", "exports"):
@@ -62,7 +23,7 @@ def test_bootstrap_initializes_data_files(isolated_data_dir: Path) -> None:
     assert (isolated_data_dir / "settings.json").is_file()
 
 
-def test_upload_validation_and_sanitization(isolated_data_dir: Path, tmp_path: Path) -> None:
+def test_upload_validation_and_sanitization(isolated_data_dir: Path, sample_video: bytes) -> None:
     """Verify empty, unsupported, corrupted, duplicate, and valid video uploads."""
     assert ".." not in data_manager.sanitize_filename("../../evil/cam clip?.mp4")
 
@@ -75,22 +36,20 @@ def test_upload_validation_and_sanitization(isolated_data_dir: Path, tmp_path: P
     corrupt = video_validator.ingest_uploaded_video("broken.mp4", b"not_a_real_mp4_stream")
     assert corrupt["ok"] is False
 
-    payload = _make_sample_video_bytes(tmp_path, "lobby_cam.mp4")
-    ok_res = video_validator.ingest_uploaded_video("lobby_cam.mp4", payload)
+    ok_res = video_validator.ingest_uploaded_video("lobby_cam.mp4", sample_video)
     assert ok_res["ok"] is True
     assert ok_res["is_duplicate"] is False
     assert ok_res["video"]["resolution"] == "320x240"
 
-    dup_res = video_validator.ingest_uploaded_video("lobby_cam_copy.mp4", payload)
+    dup_res = video_validator.ingest_uploaded_video("lobby_cam_copy.mp4", sample_video)
     assert dup_res["ok"] is True
     assert dup_res["is_duplicate"] is True
     assert len(data_manager.list_videos()) == 1
 
 
-def test_opencv_processing_analytics_reports_and_cleanup(isolated_data_dir: Path, tmp_path: Path) -> None:
+def test_opencv_processing_analytics_reports_and_cleanup(isolated_data_dir: Path, sample_video: bytes) -> None:
     """Verify full OpenCV video processing, Pandas analytics, reports, notifications, settings, and deletion."""
-    payload = _make_sample_video_bytes(tmp_path, "hallway.mp4", frames=15)
-    ingested = video_validator.ingest_uploaded_video("hallway.mp4", payload)
+    ingested = video_validator.ingest_uploaded_video("hallway.mp4", sample_video)
     assert ingested["ok"] is True
     vid_id = ingested["video"]["video_id"]
 
