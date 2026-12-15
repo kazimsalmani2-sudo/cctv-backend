@@ -15,14 +15,15 @@ import cv2
 import pandas as pd
 
 from backend import config_manager, data_manager, video_validator
-from backend import jobs, local_media
+from backend import jobs, local_media, database
 from backend.operations import OPERATIONS, parse_arguments
 
 
 def bootstrap():
     config_manager.ensure_directories()
-    config_manager.load_settings()
     data_manager.ensure_csv_files()
+    database.connect(config_manager.DATA_DIR, data_manager.CSV_SCHEMAS)
+    config_manager.load_settings()
     for video in data_manager.list_videos().itertuples():
         if video.status == "Processing":
             data_manager.update_video_record(video.video_id, {"status":"Interrupted"})

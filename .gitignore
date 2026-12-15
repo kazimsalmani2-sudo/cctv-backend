@@ -5,4 +5,5 @@ __pycache__/
 .pytest_cache/
 *.pyc
 .env*
+!.env.example
 .streamlit/secrets.toml

@@ -5,3 +5,5 @@ torch>=2.2,<3
 torchvision>=0.17,<1
 ultralytics>=8.4.231,<9
 lap>=0.5.14,<1
+python-dotenv>=1.0,<2
+pymongo>=4.11.3,<5

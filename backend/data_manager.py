@@ -11,7 +11,7 @@ from typing import Any
 
 import pandas as pd
 
-from backend import config_manager
+from backend import config_manager, database
 
 CSV_SCHEMAS: dict[str, list[str]] = {
     "videos": [
@@ -115,6 +115,8 @@ def load_csv(name: str) -> pd.DataFrame:
     """Load a managed CSV into a Pandas DataFrame with guaranteed schema columns."""
     ensure_csv_files()
     columns = CSV_SCHEMAS[name]
+    if database.enabled():
+        return pd.DataFrame(database.rows(name), columns=columns, dtype=object)
     path = csv_path(name)
     try:
         df = pd.read_csv(path, dtype=object, keep_default_na=False)
@@ -136,6 +138,8 @@ def save_csv(name: str, df: pd.DataFrame) -> None:
     path = csv_path(name)
     tmp_path = path.with_suffix(".csv.tmp")
     df[columns].to_csv(tmp_path, index=False)
+    if database.enabled():
+        database.save_table(name,df[columns],columns[0])
     tmp_path.replace(path)
 
 
@@ -383,4 +387,4 @@ def reset_all_csvs() -> None:
     """Clear all managed CSV tables back to empty headers."""
     config_manager.ensure_directories()
     for name, columns in CSV_SCHEMAS.items():
-        pd.DataFrame(columns=columns).to_csv(csv_path(name), index=False)
+        save_csv(name, pd.DataFrame(columns=columns))

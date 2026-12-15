@@ -4,14 +4,29 @@ from __future__ import annotations
 
 import copy
 from backend.ai.options import validate
+from backend import database
 import json
+import os
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from dotenv import dotenv_values
+
 BASE_DIR = Path(__file__).resolve().parents[1]
-DATA_DIR = BASE_DIR / "data"
+
+
+def _data_directory() -> Path:
+    values = dotenv_values(BASE_DIR / ".env", interpolate=False)
+    location = os.getenv("VISIONPULSE_DATA_DIR", values.get("VISIONPULSE_DATA_DIR"))
+    path = (BASE_DIR / ((location or "").strip() or "data")).resolve()
+    if path == BASE_DIR or path in BASE_DIR.parents:
+        raise ValueError("VISIONPULSE_DATA_DIR must point to a dedicated data directory.")
+    return path
+
+
+DATA_DIR = _data_directory()
 UPLOADS_DIR = DATA_DIR / "uploads"
 PROCESSED_DIR = DATA_DIR / "processed"
 EXPORTS_DIR = DATA_DIR / "exports"
@@ -68,6 +83,8 @@ def ensure_directories() -> None:
 def _read_json_safe(path: Path, fallback: dict[str, Any]) -> dict[str, Any]:
     """Read a JSON object safely, returning a deep copy of fallback on error."""
     ensure_directories()
+    if database.enabled() and path in (SETTINGS_PATH, APP_STATE_PATH):
+        return {**copy.deepcopy(fallback), **(database.read_state(path.stem) or {})}
     if not path.is_file():
         return copy.deepcopy(fallback)
     try:
@@ -86,13 +103,15 @@ def _write_json_safe(path: Path, payload: dict[str, Any]) -> None:
     ensure_directories()
     tmp_path = path.with_suffix(path.suffix + ".tmp")
     tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    if database.enabled() and path in (SETTINGS_PATH, APP_STATE_PATH):
+        database.save_state(path.stem,payload)
     tmp_path.replace(path)
 
 
 def load_settings() -> dict[str, Any]:
     """Load persisted settings from data/settings.json, creating defaults if absent."""
     settings = _read_json_safe(SETTINGS_PATH, DEFAULT_SETTINGS)
-    if not SETTINGS_PATH.is_file():
+    if not SETTINGS_PATH.is_file() or (database.enabled() and database.read_state("settings") is None):
         settings["updated_at"] = utc_now_iso()
         _write_json_safe(SETTINGS_PATH, settings)
     return settings

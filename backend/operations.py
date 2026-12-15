@@ -12,7 +12,7 @@ from backend import (
     video_processor,
 )
 
-from backend import jobs, sessions, local_media
+from backend import jobs, sessions, local_media, database
 from backend.ai import models, options
 
 
@@ -38,7 +38,8 @@ OPERATIONS = {
     "sessions.modify":sessions.modify,
     "sessions.remove":sessions.remove,
     "media.ticket":local_media.ticket,
-    "health": lambda: True,
+    "health": database.health,
+    "storage": lambda: "MongoDB" if database.enabled() else "CSV / JSON",
     "analytics.get_activity_timeline": analytics.get_activity_timeline,
     "analytics.get_brightness_analysis": analytics.get_brightness_analysis,
     "analytics.get_motion_event_distribution": analytics.get_motion_event_distribution,

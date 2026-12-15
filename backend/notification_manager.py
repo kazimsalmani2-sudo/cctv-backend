@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from backend import config_manager
+from backend import config_manager, database
 
 VALID_LEVELS = ("success", "info", "warning", "error")
 
@@ -31,6 +31,8 @@ def _notifications_path() -> Path:
 def _load_raw() -> list[dict[str, Any]]:
     config_manager.ensure_directories()
     path = _notifications_path()
+    if database.enabled():
+        return database.rows("notifications")
     if not path.is_file():
         return []
     try:
@@ -47,6 +49,8 @@ def _save_raw(items: list[dict[str, Any]]) -> None:
     path = _notifications_path()
     tmp_path = path.with_suffix(".json.tmp")
     tmp_path.write_text(json.dumps(items, indent=2), encoding="utf-8")
+    if database.enabled():
+        database.save_notifications(items)
     tmp_path.replace(path)
 
 

@@ -26,6 +26,7 @@ def sample_video(tmp_path: Path) -> bytes:
 @pytest.fixture()
 def isolated_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Isolate all VisionPulse backend storage paths inside tmp_path."""
+    monkeypatch.setenv("VISIONPULSE_STORAGE", "files")
     data_dir = tmp_path / "data"
     monkeypatch.setattr(config_manager, "DATA_DIR", data_dir)
     monkeypatch.setattr(config_manager, "UPLOADS_DIR", data_dir / "uploads")
