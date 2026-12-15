@@ -1,37 +1,16 @@
-"""Rule-based report generator, CSV/JSON exporter, and future AI integration stubs."""
+"""Rule-based report generator, CSV/JSON exporter, and local telemetry answers."""
 
 from __future__ import annotations
 
 import json
-from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
-from backend import analytics, config_manager, data_manager, notification_manager
-
-
-class BaseAIProvider(ABC):
-    """Modular interface reserved for Phase 3 Gemini or OpenAI integration."""
-
-    provider_name: str = "Pending Integration"
-
-    @abstractmethod
-    def summarize_telemetry(self, report_payload: dict[str, Any]) -> str:
-        """Generate natural-language CCTV intelligence summary from structured telemetry."""
-
-
-class PendingAIIntegration(BaseAIProvider):
-    """Placeholder provider until Phase 3 LLM keys and models are enabled."""
-
-    provider_name = "Rule-Based Engine (Generative AI Pending)"
-
-    def summarize_telemetry(self, report_payload: dict[str, Any]) -> str:
-        return (
-            "Narrative summaries use local rules. "
-            "All metrics in this report are deterministically computed from OpenCV & Pandas telemetry."
-        )
+from backend.reports import analytics
+from backend import config_manager
+from backend.storage import data_manager, notification_manager
 
 
 def build_rule_based_report(video_id: str | None = None) -> dict[str, Any]:
@@ -158,7 +137,7 @@ def build_rule_based_report(video_id: str | None = None) -> dict[str, Any]:
             "severity_breakdown": severity_counts,
         },
         "rule_based_observations": observations,
-        "ai_provider_note": PendingAIIntegration().summarize_telemetry({}),
+        "ai_provider_note": "Local rule-based summaries from saved video telemetry.",
     }
     return report
 

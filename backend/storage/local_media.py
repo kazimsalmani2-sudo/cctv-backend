@@ -7,7 +7,8 @@ import secrets
 import time
 from pathlib import Path
 
-from backend import config_manager as config, data_manager, sessions
+from backend import config_manager as config
+from backend.storage import data_manager, sessions
 
 SECRET = secrets.token_bytes(32)
 

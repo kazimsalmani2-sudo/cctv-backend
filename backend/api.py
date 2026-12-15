@@ -14,8 +14,12 @@ from urllib.parse import unquote
 import cv2
 import pandas as pd
 
-from backend import config_manager, data_manager, video_validator
-from backend import jobs, local_media, database
+from backend import config_manager
+from backend.storage import data_manager
+from backend.processing import video_validator
+from backend.processing import jobs
+from backend.storage import local_media
+from backend import database
 from backend.operations import OPERATIONS, parse_arguments
 
 

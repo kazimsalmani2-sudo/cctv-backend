@@ -14,8 +14,15 @@ if not (PROJECT_ROOT / "app.py").is_file():
 
 AppTest = pytest.importorskip("streamlit.testing.v1").AppTest
 sys.path.insert(0, str(PROJECT_ROOT))
-from frontend import navigation
+from frontend.ui import navigation
 from frontend.api import data_manager, media, notification_manager, upload, video_processor
+
+
+def dashboard(timeout=20):
+    """AppTest cannot play the browser intro. Use its supported skip URL."""
+    app = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=timeout)
+    app.query_params["intro"] = "0"
+    return app
 
 
 @pytest.fixture(autouse=True)
@@ -43,7 +50,7 @@ def test_vision_pages(tmp_path):
         writer.write(frame)
     writer.release()
     record = upload(path.name, path.read_bytes())
-    at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=120).run()
+    at = dashboard(120).run()
     at.sidebar.button(key="nav_People Detection").click().run()
     at.button(key="analyze_people").click().run()
     assert not at.error and not at.exception
@@ -80,7 +87,7 @@ def test_vision_pages(tmp_path):
 
 def test_streamlit_all_11_pages_render_without_exceptions() -> None:
     """Use Streamlit AppTest to verify all 11 pages navigate and render cleanly."""
-    at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=20)
+    at = dashboard()
     at.run()
     assert not at.exception
 
@@ -103,7 +110,7 @@ def test_streamlit_all_11_pages_with_populated_telemetry(sample_video: bytes) ->
     assert media(ingested["video"], "processed")
     assert proc["ok"] is True
 
-    at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=20)
+    at = dashboard()
     at.run()
     assert not at.exception
 
@@ -123,7 +130,7 @@ def test_interactive_ui_controls_across_pages(sample_video: bytes) -> None:
     vid_id = ingested["video"]["video_id"]
     assert video_processor.process_video(vid_id)["ok"] is True
 
-    at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=20)
+    at = dashboard()
     at.run()
     assert not at.exception
 

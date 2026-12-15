@@ -2,6 +2,10 @@
 
 The local API handles CCTV uploads, motion detection, analytics, reports and notifications for the [Streamlit dashboard](https://github.com/kazimsalmani2-sudo/cctv-frontend). It initializes a new local data/ directory on first run.
 
+## Code layout
+
+**backend/** contains the service entry points and configuration. Use **ai/** for inference, **processing/** for video jobs, **storage/** for records and media, and **reports/** for analytics.
+
 ## Run from this repository in PowerShell
 
 ```powershell

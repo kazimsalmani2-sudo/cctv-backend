@@ -3,7 +3,8 @@ import cv2
 import numpy as np
 import pytest
 
-from backend import report_generator, video_processor, video_validator
+from backend.reports import report_generator
+from backend.processing import video_processor, video_validator
 from backend.setup_models import MODELS
 from backend.ai.activity import Activities
 from backend.ai.options import validate

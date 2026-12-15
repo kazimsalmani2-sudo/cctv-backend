@@ -342,7 +342,7 @@ def delete_video(video_id: str) -> dict[str, Any] | None:
     if video is None:
         return None
 
-    from backend import sessions
+    from backend.storage import sessions
     for session in sessions.history(video_id):
         sessions.remove(session["run_id"])
     for path_key in ("file_path", "processed_path"):
@@ -373,7 +373,7 @@ def delete_video(video_id: str) -> dict[str, Any] | None:
             df = df[df["video_id"].astype(str) != str(video_id)]
             save_csv(table, df)
 
-    from backend import notification_manager
+    from backend.storage import notification_manager
     notification_manager.remove_video_notifications(video_id)
     log_activity(
         event_type="File Deleted",

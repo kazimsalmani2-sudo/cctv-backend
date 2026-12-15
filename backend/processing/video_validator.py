@@ -9,7 +9,8 @@ from typing import Any
 
 import cv2
 
-from backend import config_manager, data_manager, notification_manager
+from backend import config_manager
+from backend.storage import data_manager, notification_manager
 
 SUPPORTED_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv"}
 

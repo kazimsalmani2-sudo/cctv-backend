@@ -3,15 +3,10 @@ from pathlib import Path
 
 import cv2
 
-from backend import (
-    analytics,
-    config_manager,
-    data_manager,
-    notification_manager,
-    report_generator,
-    video_processor,
-    video_validator,
-)
+from backend.reports import analytics, report_generator
+from backend import config_manager
+from backend.storage import data_manager, notification_manager
+from backend.processing import video_processor, video_validator
 
 
 def test_bootstrap_initializes_data_files(isolated_data_dir: Path) -> None:

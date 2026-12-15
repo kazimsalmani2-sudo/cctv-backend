@@ -4,7 +4,8 @@ import threading
 import time
 import uuid
 
-from backend import data_manager, video_processor
+from backend.storage import data_manager
+from backend.processing import video_processor
 
 LOCK = threading.Condition()
 ACTIVE = {"Starting","Running","Pausing","Paused","Stopping","Saving"}

@@ -6,7 +6,7 @@ import time
 import logging
 import shutil
 import pandas as pd
-from backend import sessions
+from backend.storage import sessions
 import uuid
 from pathlib import Path
 from typing import Any, Callable
@@ -14,13 +14,9 @@ from typing import Any, Callable
 import cv2
 import numpy as np
 
-from backend import (
-    config_manager,
-    data_manager,
-    motion_detector,
-    notification_manager,
-    video_validator,
-)
+from backend import config_manager
+from backend.storage import data_manager, notification_manager
+from backend.processing import motion_detector, video_validator
 
 ProgressCallback = Callable[[float, int, int, str], None]
 

@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from backend import data_manager
+from backend.storage import data_manager
 
 
 def get_overview_kpis() -> dict[str, Any]:

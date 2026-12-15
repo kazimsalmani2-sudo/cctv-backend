@@ -5,7 +5,8 @@ import shutil
 
 import pandas as pd
 
-from backend import config_manager as config, data_manager as data
+from backend import config_manager as config
+from backend.storage import data_manager as data
 
 TABLES = ("timeline","tracks","activity_history","crossings","events")
 

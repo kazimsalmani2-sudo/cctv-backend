@@ -4,8 +4,9 @@ import uuid
 
 import pytest
 
-from backend import api, config_manager, database, data_manager, notification_manager
-from backend import video_processor, video_validator
+from backend import api, config_manager, database
+from backend.storage import data_manager, notification_manager
+from backend.processing import video_processor, video_validator
 
 
 @pytest.mark.skipif(os.getenv("VISIONPULSE_TEST_MONGO") != "1", reason="Requires local MongoDB")

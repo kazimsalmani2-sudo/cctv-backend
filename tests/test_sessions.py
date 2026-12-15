@@ -3,7 +3,8 @@ import time
 
 import pytest
 
-from backend import jobs, sessions, data_manager, video_validator
+from backend.processing import jobs, video_validator
+from backend.storage import sessions, data_manager
 from backend.ai.options import validate
 from backend.setup_models import MODELS
 from backend.ai.occupancy import Occupancy
@@ -91,7 +92,8 @@ def test_directions_and_roi():
 
 @pytest.mark.skipif(not (MODELS/"yolov8n.pt").exists(),reason="Weights missing")
 def test_review_and_reset(isolated_data_dir,sample_video):
-    from backend import config_manager, video_processor
+    from backend import config_manager
+    from backend.processing import video_processor
     config_manager.save_settings({"vision":{"crossings":True,"initial_count":2,"occupancy_limit":1,
                                             "evidence":True,"detector":"yolov8n.pt","pose":False}})
     vid = video_validator.ingest_uploaded_video("test.mp4",sample_video)["video"]["video_id"]
