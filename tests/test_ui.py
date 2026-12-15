@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from backend import api
+from backend.vision import MODELS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2] / "cctv-frontend"
 if not (PROJECT_ROOT / "app.py").is_file():
@@ -28,6 +29,53 @@ def running_api(isolated_data_dir, monkeypatch):
         finally:
             server.shutdown()
             thread.join()
+
+
+@pytest.mark.skipif(not (MODELS / "yolo11n.pt").exists(), reason="Install models first")
+def test_vision_pages(tmp_path):
+    import cv2
+    from ultralytics.utils import ASSETS
+
+    path = tmp_path / "people.mp4"
+    frame = cv2.resize(cv2.imread(str(ASSETS / "bus.jpg")), (480, 640))
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 10, (480, 640))
+    for _ in range(6):
+        writer.write(frame)
+    writer.release()
+    record = upload(path.name, path.read_bytes())
+    at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=120).run()
+    at.sidebar.button(key="nav_People Detection").click().run()
+    at.button(key="analyze_people").click().run()
+    assert not at.error and not at.exception
+    import time
+    from frontend.api import call, local_url
+    import requests
+    owner = at.session_state["analysis_owner"]
+    deadline = time.monotonic()+120
+    while time.monotonic()<deadline:
+        job = call("jobs.status",owner)
+        if job["status"] in {"Completed","Failed"}:
+            break
+        time.sleep(.1)
+    assert job["status"] == "Completed", job
+    at.run()
+    assert not at.error and not at.exception
+    url = local_url(job["run_id"],"video")
+    response = requests.get(url,headers={"Range":"bytes=0-31"},timeout=10)
+    assert response.status_code == 206 and len(response.content)==32
+    assert requests.get(url+"x",timeout=10).status_code==403
+    download = requests.get(local_url(job["run_id"],"video",True),timeout=10)
+    assert "attachment" in download.headers["Content-Disposition"]
+    assert download.content.startswith(response.content)
+    source = requests.get(local_url(record["video"]["video_id"],"original"),timeout=10)
+    assert source.content.startswith(b"\x1a\x45\xdf\xa3")
+    detections = requests.get(local_url(job["run_id"],"detections",True),timeout=10)
+    assert "person" in detections.text and "confidence" in detections.text
+    summary = data_manager.load_processing_summary_json(record["video"]["video_id"])
+    assert summary["vision"]["peak"] > 0
+    for page in ("People Detection", "Activity Recognition", "Object Monitoring", "AI Reports","CCTV Monitoring","Alerts & Notifications","Settings","Overview"):
+        at.sidebar.button(key=f"nav_{page}").click().run()
+        assert not at.exception and not at.error
 
 
 def test_streamlit_all_11_pages_render_without_exceptions() -> None:

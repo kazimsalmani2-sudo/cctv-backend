@@ -29,7 +29,7 @@ class PendingAIIntegration(BaseAIProvider):
 
     def summarize_telemetry(self, report_payload: dict[str, Any]) -> str:
         return (
-            "Generative AI narrative synthesis is pending Phase 3 integration. "
+            "Narrative summaries use local rules. "
             "All metrics in this report are deterministically computed from OpenCV & Pandas telemetry."
         )
 
@@ -126,9 +126,19 @@ def build_rule_based_report(video_id: str | None = None) -> dict[str, Any]:
                 f"Balanced scene illumination measured (mean luminance {motion_stats['avg_brightness']}/255)."
             )
 
+    vision_results = {}
+    for item in target_videos:
+        clip_id = item["video_id"]
+        ai = (data_manager.load_processing_summary_json(clip_id) or {}).get("vision")
+        if ai:
+            vision_results[clip_id] = {
+                "peak": ai["peak"], "latest": ai["latest"], "activities": ai["activities"],
+                "classes": sorted({track["label"] for track in ai["tracks"]}),
+            }
     report: dict[str, Any] = {
+        "vision_results": vision_results,
         "report_type": "Rule-Based Analytical Report (Not AI-Generated)",
-        "ai_integration_status": "Pending Phase 3 (Gemini / OpenAI API not yet connected)",
+        "ai_integration_status": "Local vision results where available; rule-based narrative",
         "generated_at": config_manager.utc_now_iso(),
         "scope": f"Video {video_id}" if video_id else "All Uploaded Videos",
         "video_information": target_videos,
@@ -186,12 +196,17 @@ def export_report_csv(report: dict[str, Any], prefix: str = "visionpulse_report"
     proc = report.get("processing_statistics", {})
     ev = report.get("event_summary", {})
     for vid in videos:
+        vision = report.get("vision_results", {}).get(vid.get("video_id"), {})
         rows.append(
             {
                 "report_type": report.get("report_type", ""),
                 "generated_at": report.get("generated_at", ""),
                 "video_id": vid.get("video_id", "ALL"),
                 "filename": vid.get("original_filename", "ALL"),
+                "peak_occupancy": vision.get("peak", ""),
+                "last_occupancy": vision.get("latest", ""),
+                "tracked_classes": ", ".join(vision.get("classes", [])),
+                "activity_samples": json.dumps(vision["activities"]) if vision else "",
                 "resolution": vid.get("resolution", ""),
                 "fps": vid.get("fps", ""),
                 "duration_sec": vid.get("duration_sec", ""),
@@ -239,7 +254,7 @@ def answer_rule_based_question(question: str, video_id: str | None = None) -> st
         return (
             "No CCTV videos are currently uploaded. Go to **CCTV Monitoring** to upload a video, "
             "then ask about its duration, resolution, FPS, or motion statistics.\n\n"
-            "_Note: Generative AI (Gemini/OpenAI) integration is pending Phase 3._"
+            "_Note: Answers use local rules and saved analysis results._"
         )
 
     vid_id = str(video["video_id"])
@@ -249,11 +264,14 @@ def answer_rule_based_question(question: str, video_id: str | None = None) -> st
     events_count = report["event_summary"]["total_motion_events"]
 
     if any(k in q for k in ("people", "person", "occupancy", "object", "laptop", "chair", "bag", "fall", "activity")):
+        ai = report["vision_results"].get(vid_id)
+        if not ai:
+            return "Run AI analysis in People Detection first for this clip."
+        labels = ", ".join(ai["classes"]) or "none"
+        counts = ", ".join(f"{k}: {v}" for k, v in ai["activities"].items()) or "none"
         return (
-            f"People counting, object detection, and human activity recognition for **{name}** are "
-            f"**Not available — AI integration pending** (Phase 3 will connect YOLO/ByteTrack and LLM analysis). "
-            f"Currently available OpenCV telemetry shows **{events_count} motion event(s)** and "
-            f"**{motion['avg_motion_percent']}% average motion**."
+            f"**{name}** - Peak occupancy: {ai['peak']}, last sample: {ai['latest']}. "
+            f"Tracked classes: {labels}. Activity estimates (person samples): {counts}."
         )
 
     parts: list[str] = [f"**Rule-Based Telemetry Answer for `{name}`:**"]

@@ -2,9 +2,12 @@
 import json
 import logging
 import os
-import re
+import threading
+import tempfile
+import mmap
+from logging.handlers import RotatingFileHandler
 import shutil
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as HTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -12,6 +15,7 @@ import cv2
 import pandas as pd
 
 from backend import config_manager, data_manager, video_validator
+from backend import jobs, local_media
 from backend.operations import OPERATIONS, parse_arguments
 
 
@@ -19,6 +23,9 @@ def bootstrap():
     config_manager.ensure_directories()
     config_manager.load_settings()
     data_manager.ensure_csv_files()
+    for video in data_manager.list_videos().itertuples():
+        if video.status == "Processing":
+            data_manager.update_video_record(video.video_id, {"status":"Interrupted"})
 
 
 def _extract_preview_frame(video_path: Path) -> bytes | None:
@@ -41,7 +48,22 @@ def encode(value):
     return {"result": value}
 
 
+POST_LOCK = threading.Lock()
+
+
 class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        # Never log signed URLs, video filenames or request arguments.
+        pass
+
+    def do_GET(self):
+        try:
+            local_media.serve(self)
+        except (ConnectionError,TimeoutError):
+            pass
+        except (ValueError,OSError):
+            self.reply(400)
+
     def setup(self):
         super().setup()
         self.connection.settimeout(60)
@@ -74,6 +96,12 @@ class Handler(BaseHTTPRequestHandler):
             shutil.copyfileobj(source, self.wfile)
 
     def do_POST(self):
+        if self.path in ("/jobs.control","/jobs.status"):
+            return self.handle_post()
+        with POST_LOCK:
+            self.handle_post()
+
+    def handle_post(self):
         if self.headers.get("X-VisionPulse") != "1" or self.headers.get("Origin"):
             return self.reply(403)
         name = self.path[1:]
@@ -85,15 +113,30 @@ class Handler(BaseHTTPRequestHandler):
             limit = 500 if name == "upload" else 16
             if not 0 <= size <= limit * 1024**2:
                 return self.reply(413)
-            body = self.rfile.read(size)
             if name == "upload":
                 filename = Path(unquote(self.headers.get("X-Filename", ""))).name
                 if not filename:
                     return self.reply(400)
-                args, kwargs = [filename, body], {}
+                if not size:
+                    return self.stream_result(name,[filename,b""],{})
+                with tempfile.TemporaryFile(dir=config_manager.UPLOADS_DIR) as tmp:
+                    remaining = size
+                    while remaining:
+                        chunk = self.rfile.read(min(remaining,1024*1024))
+                        if not chunk:
+                            return self.reply(400)
+                        tmp.write(chunk)
+                        remaining -= len(chunk)
+                    tmp.flush()
+                    with mmap.mmap(tmp.fileno(),0,access=mmap.ACCESS_READ) as payload:
+                        return self.stream_result(name,[filename,payload],{})
             else:
-                args, kwargs = parse_arguments(name, body)
-        except (TypeError, ValueError):
+                args, kwargs = parse_arguments(name, self.rfile.read(size))
+        except ValueError as error:
+            if name=="config_manager.save_settings":
+                return self.reply(200,json.dumps({"error":str(error)}).encode(),"application/x-ndjson")
+            return self.reply(400)
+        except (TypeError, AttributeError, OSError):
             return self.reply(400)
 
         if name == "media":
@@ -105,6 +148,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/x-ndjson")
         self.end_headers()
         try:
+            if jobs.busy() and name in {"video_processor.process_video", "data_manager.delete_video",
+                    "data_manager.reset_all_csvs","config_manager.clear_storage_directories",
+                    "sessions.remove","sessions.modify","upload","config_manager.save_settings",
+                    "config_manager.reset_settings","report_generator.export_report_json",
+                    "report_generator.export_report_csv","notification_manager.clear_notifications",
+                    "notification_manager.mark_all_as_read","notification_manager.mark_as_read",
+                    "notification_manager.add_notification","config_manager.save_app_state"}:
+                self.event({"error":"Finish or stop the active analysis before changing local data."})
+                return
             if name == "video_processor.process_video":
                 kwargs["progress_callback"] = lambda *values: self.event({"progress": values})
             operation = video_validator.ingest_uploaded_video if name == "upload" else OPERATIONS[name]
@@ -112,13 +164,15 @@ class Handler(BaseHTTPRequestHandler):
             if name.startswith("report_generator.export_"):
                 result = (result[0].name, result[1])
             self.event(encode(result))
-        except Exception:
-            logging.exception("Failed operation %s", name)
-            self.event({"error": name})
+        except Exception as exc:
+            logging.error("Failed operation %s (%s)", name, type(exc).__name__)
+            self.event({"error":"Local operation failed. Check settings, disk space and the backend log."})
 
 
 if __name__ == "__main__":
     bootstrap()
+    logging.basicConfig(level=logging.ERROR,handlers=[RotatingFileHandler(
+        config_manager.DATA_DIR/"analysis.log",maxBytes=1000000,backupCount=2)])
     with HTTPServer(("127.0.0.1", int(os.getenv("VISIONPULSE_PORT", "8765"))), Handler) as server:
         print(f"VisionPulse listening on {server.server_address}")
         server.serve_forever()

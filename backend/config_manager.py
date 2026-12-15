@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from backend.ai.options import validate
 import json
 import shutil
 from datetime import datetime, timezone
@@ -27,7 +28,7 @@ RESOLUTION_OPTIONS: dict[str, tuple[int, int] | None] = {
 }
 
 DEFAULT_SETTINGS: dict[str, Any] = {
-    "theme_accent": "Obsidian Gold",
+    "theme_accent": "Aurora",
     "reduced_motion": False,
     "frame_sampling_rate": 2,
     "motion_sensitivity": 25,
@@ -99,8 +100,9 @@ def load_settings() -> dict[str, Any]:
 
 def save_settings(new_settings: dict[str, Any]) -> dict[str, Any]:
     """Validate, merge, and persist application settings to data/settings.json."""
-    merged = copy.deepcopy(DEFAULT_SETTINGS)
+    merged = load_settings()
     merged.update(new_settings)
+    merged["vision"] = validate(merged.get("vision"))
     merged["frame_sampling_rate"] = max(1, min(15, int(merged.get("frame_sampling_rate", 2))))
     merged["motion_sensitivity"] = max(5, min(100, int(merged.get("motion_sensitivity", 25))))
     merged["min_contour_area"] = max(100, min(10000, int(merged.get("min_contour_area", 500))))

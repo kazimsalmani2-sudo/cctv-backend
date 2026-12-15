@@ -12,7 +12,32 @@ from backend import (
     video_processor,
 )
 
+from backend import jobs, sessions, local_media
+from backend.ai import models, options
+
+
+def model_status():
+    error = None
+    try:
+        settings = options.validate(config_manager.load_settings().get("vision"))
+    except ValueError as exc:
+        settings = options.validate()
+        error = str(exc)
+    info = models.device_info(settings["device"])
+    return {"error_message":error, "schema":options.SCHEMA, "settings":settings, "runtime":models.state.copy(),
+            "weights":{name:(models.MODELS/name).is_file() for name in models.WEIGHTS}, **info}
+
+
 OPERATIONS = {
+    "models.status":model_status,
+    "jobs.start":jobs.start,
+    "jobs.status":jobs.status,
+    "jobs.control":jobs.control,
+    "sessions.history":sessions.history,
+    "sessions.get":sessions.get,
+    "sessions.modify":sessions.modify,
+    "sessions.remove":sessions.remove,
+    "media.ticket":local_media.ticket,
     "health": lambda: True,
     "analytics.get_activity_timeline": analytics.get_activity_timeline,
     "analytics.get_brightness_analysis": analytics.get_brightness_analysis,
@@ -63,9 +88,13 @@ def parse_arguments(name: str, body: bytes) -> tuple[list, dict]:
         return args, kwargs
 
     bound = signature(OPERATIONS[name]).bind(*args, **kwargs)
+    if "run_id" in bound.arguments:
+        sessions.directory(bound.arguments["run_id"])
+    if name=="config_manager.save_settings":
+        options.validate(bound.arguments["new_settings"].get("vision"))
     video_id = bound.arguments.get("video_id")
     if video_id is not None and not re.fullmatch(r"[\w-]+", video_id):
         raise ValueError("Invalid video ID")
-    if "prefix" in bound.arguments or "progress_callback" in bound.arguments:
+    if {"prefix","progress_callback","control"} & bound.arguments.keys():
         raise ValueError("Server-managed argument")
     return args, kwargs

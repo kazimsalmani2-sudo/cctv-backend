@@ -264,7 +264,7 @@ def save_processing_summary_json(video_id: str, summary: dict[str, Any]) -> Path
     """Persist a detailed processing summary JSON in data/processed/."""
     config_manager.ensure_directories()
     summary_path = config_manager.PROCESSED_DIR / f"{video_id}_summary.json"
-    summary_path.write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")
+    config_manager._write_json_safe(summary_path,summary)
     return summary_path
 
 
@@ -338,11 +338,15 @@ def delete_video(video_id: str) -> dict[str, Any] | None:
     if video is None:
         return None
 
+    from backend import sessions
+    for session in sessions.history(video_id):
+        sessions.remove(session["run_id"])
     for path_key in ("file_path", "processed_path"):
         raw = str(video.get(path_key, "")).strip()
         if raw:
             target = Path(raw)
-            if target.is_file():
+            folder = config_manager.UPLOADS_DIR if path_key == "file_path" else config_manager.PROCESSED_DIR
+            if target.is_file() and target.resolve().is_relative_to(folder.resolve()):
                 try:
                     target.unlink()
                 except OSError:
@@ -350,6 +354,7 @@ def delete_video(video_id: str) -> dict[str, Any] | None:
 
     for extra_json in (
         config_manager.UPLOADS_DIR / f"{video_id}_meta.json",
+        config_manager.PROCESSED_DIR / f"{video_id}_source.webm",
         config_manager.PROCESSED_DIR / f"{video_id}_summary.json",
     ):
         if extra_json.is_file():
@@ -358,17 +363,17 @@ def delete_video(video_id: str) -> dict[str, Any] | None:
             except OSError:
                 pass
 
-    for table in ("videos", "frame_metrics", "motion_events"):
+    for table in ("videos", "frame_metrics", "motion_events", "processing_history", "activity_logs"):
         df = load_csv(table)
         if not df.empty:
             df = df[df["video_id"].astype(str) != str(video_id)]
             save_csv(table, df)
 
+    from backend import notification_manager
+    notification_manager.remove_video_notifications(video_id)
     log_activity(
         event_type="File Deleted",
-        message=f"Removed video '{video.get('original_filename', video_id)}' and its telemetry.",
-        video_id=video_id,
-        filename=str(video.get("original_filename", "")),
+        message="Removed a local video and its telemetry.",
         details="Local video, processed clip, and CSV telemetry removed.",
     )
     return video

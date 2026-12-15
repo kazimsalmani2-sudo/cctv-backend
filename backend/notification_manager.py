@@ -12,6 +12,7 @@ from backend import config_manager
 VALID_LEVELS = ("success", "info", "warning", "error")
 
 NOTIFICATION_CATEGORIES = (
+    "Review events",
     "Successful Video Upload",
     "Unsupported File",
     "Invalid Video",
@@ -146,3 +147,7 @@ def mark_all_as_read() -> int:
 def clear_notifications() -> None:
     """Clear all stored notifications."""
     _save_raw([])
+
+
+def remove_video_notifications(video_id):
+    _save_raw([item for item in _load_raw() if item.get("video_id") != video_id])

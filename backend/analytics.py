@@ -42,7 +42,13 @@ def get_overview_kpis() -> dict[str, Any]:
     if not history_df.empty:
         last_run = history_df.iloc[-1].fillna("").to_dict()
 
+    occupancy = {}
+    if last_run:
+        summary = data_manager.load_processing_summary_json(last_run["video_id"]) or {}
+        if summary.get("vision"):
+            occupancy["last_occupancy"] = summary["vision"]["latest"]
     return {
+        **occupancy,
         "total_videos": total_videos,
         "processed_videos": processed_videos,
         "total_frames_analyzed": total_frames_analyzed,
@@ -51,8 +57,6 @@ def get_overview_kpis() -> dict[str, Any]:
         "max_motion_percent": max_motion,
         "avg_brightness": avg_brightness,
         "last_run": last_run,
-        "people_count_status": "Not available — AI integration pending",
-        "ai_scene_status": "Not available — AI integration pending",
     }
 
 
