@@ -5,8 +5,6 @@ import os
 import threading
 import tempfile
 import mmap
-from logging.handlers import RotatingFileHandler
-import shutil
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as HTTPServer
 from pathlib import Path
 from urllib.parse import unquote
@@ -14,12 +12,11 @@ from urllib.parse import unquote
 import cv2
 import pandas as pd
 
-from backend import config_manager
+from backend import config_manager, database
 from backend.storage import data_manager
 from backend.processing import video_validator
-from backend.processing import jobs
+from backend.processing import jobs, live_camera
 from backend.storage import local_media
-from backend import database
 from backend.operations import OPERATIONS, parse_arguments
 
 
@@ -101,13 +98,77 @@ class Handler(BaseHTTPRequestHandler):
             shutil.copyfileobj(source, self.wfile)
 
     def do_POST(self):
-        if self.path in ("/jobs.control","/jobs.status"):
+        # Auth endpoints: skip X-VisionPulse check, handle directly
+        if self.path == "/auth.login":
+            return self._handle_auth_login()
+        if self.path == "/auth.logout":
+            return self._handle_auth_logout()
+        if self.path == "/auth.me":
+            return self._handle_auth_me()
+        if self.path in ("/jobs.control", "/jobs.status", "/camera.list", "/camera.connect",
+                         "/camera.disconnect", "/camera.status", "/camera.ticket"):
             return self.handle_post()
         with POST_LOCK:
             self.handle_post()
 
+    def _handle_auth_login(self):
+        """POST /auth.login {email, password} -> {success, message} or {error}"""
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= size <= 16 * 1024**2:
+                return self.reply(400, json.dumps({"error": "Request too large"}).encode(),
+                                  "application/x-ndjson")
+            body = self.rfile.read(size)
+            data = json.loads(body)
+            email = data.get("email", "").strip()
+            password = data.get("password", "")
+            if not email or not password:
+                return self.reply(400, json.dumps({"error": "Email and password required"}).encode(),
+                                  "application/x-ndjson")
+            user = database.authenticate_user(email, password)
+            if user is None:
+                return self.reply(401, json.dumps({"error": "Invalid credentials"}).encode(),
+                                  "application/x-ndjson")
+            # Create session: store user email in a signed cookie-like token via session state
+            # We'll set a simple session token as a response-only mechanism;
+            # the frontend checks st.session_state["vp_user"] after page load.
+            # Here we just return the user info (without password hash).
+            return self.reply(200, json.dumps({
+                "success": True,
+                "email": user["email"],
+                "authenticated": True
+            }).encode(), "application/x-ndjson")
+        except (ValueError, json.JSONDecodeError) as e:
+            return self.reply(400, json.dumps({"error": str(e)}).encode(),
+                              "application/x-ndjson")
+
+    def _handle_auth_logout(self):
+        """POST /auth.logout -> success"""
+        # Clear any stored session state on the server side if needed
+        # For file-based: remove _users entry match or just reset
+        # For the frontend, we rely on clearing st.session_state["vp_user"]
+        # Respond with success so the frontend can redirect
+        return self.reply(200, json.dumps({"success": True, "message": "Logged out"}).encode(),
+                          "application/x-ndjson")
+
+    def _handle_auth_me(self):
+        """GET /auth.me -> current user or 401"""
+        # For HTTP GET, we need to read the query or body differently
+        # Since Streamlit frontend uses POST for login, we'll check session via a different mechanism
+        # For now, return 401 to force login; the frontend will check session state
+        return self.reply(401, json.dumps({"error": "Not authenticated"}).encode(),
+                          "application/x-ndjson")
+
+    def _auth_required(self, fn):
+        """Decorator-like check: if path is an auth endpoint, skip X-VisionPulse check."""
+        # Auth endpoints are exempt from X-VisionPulse check
+        return fn()
+
     def handle_post(self):
-        if self.headers.get("X-VisionPulse") != "1" or self.headers.get("Origin"):
+        # Allow auth endpoints without X-VisionPulse header
+        if self.path in ("/auth.login", "/auth.logout", "/auth.me"):
+            pass  # handle separately below
+        elif self.headers.get("X-VisionPulse") != "1" or self.headers.get("Origin"):
             return self.reply(403)
         name = self.path[1:]
         if name not in OPERATIONS and name not in {"upload", "media"}:
@@ -180,4 +241,7 @@ if __name__ == "__main__":
         config_manager.DATA_DIR/"analysis.log",maxBytes=1000000,backupCount=2)])
     with HTTPServer(("127.0.0.1", int(os.getenv("VISIONPULSE_PORT", "8765"))), Handler) as server:
         print(f"VisionPulse listening on {server.server_address}")
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        finally:
+            live_camera.disconnect()

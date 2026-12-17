@@ -35,22 +35,25 @@ SETTINGS_PATH = DATA_DIR / "settings.json"
 APP_STATE_PATH = DATA_DIR / "app_state.json"
 NOTIFICATIONS_PATH = DATA_DIR / "notifications.json"
 
-RESOLUTION_OPTIONS: dict[str, tuple[int, int] | None] = {
-    "Original": None,
-    "720p (1280x720)": (1280, 720),
+RESOLUTION_OPTIONS: dict[str, tuple[int, int | None] | None] = {
+    "854px Max Width": (854, None),
     "480p (854x480)": (854, 480),
     "360p (640x360)": (640, 360),
+    "720p (1280x720)": (1280, 720),
+    "Original": None,
 }
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "theme_accent": "Aurora",
     "reduced_motion": False,
+    "processing_fps": 10,
+    "max_frame_width": 854,
     "frame_sampling_rate": 2,
     "motion_sensitivity": 25,
     "min_contour_area": 500,
     "high_motion_threshold": 12.0,
     "motion_algorithm": "Frame Differencing",
-    "processing_resolution": "720p (1280x720)",
+    "processing_resolution": "854px Max Width",
     "preview_default_mode": "Side-by-Side",
     "autoplay_preview": False,
     "export_format": "Both",

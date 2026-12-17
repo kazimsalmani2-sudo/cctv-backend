@@ -1,5 +1,6 @@
 """Cache verified CPU templates, never a live tracking predictor."""
 import copy
+import gc
 import hashlib
 import os
 
@@ -96,4 +97,5 @@ class Models:
         self.detector = self.pose = None
         if self.info["device"].startswith("cuda"):
             self.torch.cuda.empty_cache()
+        gc.collect()
         state.update(status="Weights cached")

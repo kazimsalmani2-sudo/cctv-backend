@@ -19,7 +19,9 @@ class Job:
         self.paused = 0.
         self.started = time.monotonic()
         self.status = dict(job_id=uuid.uuid4().hex, video_id=video_id, status="Starting",
-                           frames=0,total=0,seconds=0.,fps=0.,message="Preparing analysis")
+                           frames=0, total=0, seconds=0., fps=0., progress=0.,
+                           elapsed_seconds=0., eta_seconds=None,
+                           message="Preparing analysis")
 
     def checkpoint(self, frames, total, source_fps):
         with LOCK:
@@ -32,9 +34,20 @@ class Job:
                 self.paused += time.monotonic()-start
             if self.status["status"] == "Stopping":
                 raise video_processor.Cancelled()
-            elapsed = max(.001,time.monotonic()-self.started-self.paused)
-            self.status.update(status="Running",frames=frames,total=total,
-                               seconds=round(frames/source_fps,2),fps=round(frames/elapsed,2))
+            elapsed = max(.001, time.monotonic()-self.started-self.paused)
+            total_safe = max(1, int(total or 1))
+            rate = frames / elapsed
+            eta = round(max(0.0, (total_safe - frames) / rate), 1) if frames >= 2 and elapsed >= 0.5 else None
+            self.status.update(
+                status="Running",
+                frames=frames,
+                total=total,
+                seconds=round(frames/source_fps, 2),
+                fps=round(rate, 2),
+                progress=round(min(0.99, frames / total_safe), 4),
+                elapsed_seconds=round(elapsed, 1),
+                eta_seconds=eta,
+            )
 
     def finish(self):
         with LOCK:
@@ -45,6 +58,8 @@ class Job:
     def progress(self, fraction, frames, total, message):
         with LOCK:
             self.status["message"] = message
+            if fraction is not None:
+                self.status["progress"] = round(min(1.0, max(0.0, float(fraction))), 4)
 
     def run(self):
         try:
@@ -52,10 +67,17 @@ class Job:
                                                     progress_callback=self.progress,control=self)
             state = "Completed" if result["ok"] else "Stopped" if result.get("cancelled") else "Failed"
             with LOCK:
-                self.status.update(status=state, message=result["message"])
+                self.status.update(status=state, message=result["message"], eta_seconds=0.0 if result["ok"] else None)
                 if result["ok"]:
                     s = result["summary"]
-                    self.status.update(run_id=s["run_id"],fps=s["processing_fps"],total=s["frames_total"])
+                    self.status.update(
+                        run_id=s["run_id"],
+                        fps=s["processing_fps"],
+                        total=s["frames_total"],
+                        frames=s["frames_total"],
+                        progress=1.0,
+                        elapsed_seconds=round(s["processing_duration_sec"], 1),
+                    )
         except Exception as error:
             logging.error("Worker stopped: %s",type(error).__name__)
             with LOCK:

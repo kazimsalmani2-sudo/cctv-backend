@@ -8,7 +8,7 @@ from backend import config_manager
 from backend.storage import data_manager, notification_manager
 from backend.processing import video_processor
 
-from backend.processing import jobs
+from backend.processing import jobs, live_camera
 from backend.storage import sessions, local_media
 from backend import database
 from backend.ai import models, options
@@ -36,6 +36,11 @@ OPERATIONS = {
     "sessions.modify":sessions.modify,
     "sessions.remove":sessions.remove,
     "media.ticket":local_media.ticket,
+    "camera.list":live_camera.list_cameras,
+    "camera.connect":live_camera.connect,
+    "camera.disconnect":live_camera.disconnect,
+    "camera.status":live_camera.status,
+    "camera.ticket":local_media.live_ticket,
     "health": database.health,
     "storage": lambda: "MongoDB" if database.enabled() else "CSV / JSON",
     "analytics.get_activity_timeline": analytics.get_activity_timeline,

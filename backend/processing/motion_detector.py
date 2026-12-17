@@ -36,16 +36,30 @@ class FrameMotionResult:
 def resize_frame_for_processing(
     frame: np.ndarray,
     resolution_label: str,
+    max_width: int | None = None,
 ) -> np.ndarray:
-    """Resize a frame while preserving aspect ratio within target bounds."""
+    """Resize a frame while preserving aspect ratio within target bounds and optional max_width."""
     target = config_manager.RESOLUTION_OPTIONS.get(resolution_label)
-    if target is None:
+    max_w: int | None = None
+    max_h: int | None = None
+    if target is not None:
+        max_w, max_h = target
+    if max_width is not None and int(max_width) > 0:
+        cap_w = int(max_width)
+        max_w = cap_w if max_w is None else min(max_w, cap_w)
+    if max_w is None and max_h is None:
         return frame
-    max_w, max_h = target
+
     h, w = frame.shape[:2]
-    if w <= max_w and h <= max_h:
+    scales: list[float] = []
+    if max_w is not None and w > max_w:
+        scales.append(max_w / float(w))
+    if max_h is not None and h > max_h:
+        scales.append(max_h / float(h))
+    if not scales:
         return frame
-    scale = min(max_w / float(w), max_h / float(h))
+
+    scale = min(scales)
     new_w = max(2, int(round(w * scale)) // 2 * 2)
     new_h = max(2, int(round(h * scale)) // 2 * 2)
     return cv2.resize(frame, (new_w, new_h), interpolation=cv2.INTER_AREA)

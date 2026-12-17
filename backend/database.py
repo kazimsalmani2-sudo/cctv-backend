@@ -1,4 +1,6 @@
 """MongoDB persistence for the local dashboard and its Pandas table interface."""
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -115,3 +117,80 @@ def read_state(name):
 
 def save_state(name, payload):
     _db.state.replace_one({"_id":name},{**payload,"_id":name},upsert=True)
+
+
+def _hash_password(password: str) -> str:
+    """Hash a password using PBKDF2-HMAC-SHA256 with a random salt."""
+    salt = os.urandom(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 260000)
+    return base64.b64encode(salt + dk).decode("ascii")
+
+
+def _verify_password(password: str, hashed: str) -> bool:
+    """Verify a password against a PBKDF2-HMAC-SHA256 hash."""
+    try:
+        stored = base64.b64decode(hashed)
+        salt = stored[:16]
+        dk = stored[16:]
+        input_dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 260000)
+        return hmac.compare_dk(input_dk, dk)
+    except Exception:
+        return False
+
+
+def create_user(email: str, password: str) -> dict:
+    """Create a new user with a hashed password. Returns user dict without password hash."""
+    if not re.fullmatch(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", email):
+        raise ValueError("Invalid email format")
+    if database.enabled():
+        users_coll = _db["users"]
+        if users_coll.find_one({"email": email}):
+            raise ValueError("Email already registered")
+        hashed = _hash_password(password)
+        user_doc = {"_id": email, "email": email, "password_hash": hashed, "created_at": datetime.utcnow()}
+        users_coll.insert_one(user_doc)
+        return {k: v for k, v in user_doc.items() if k != "password_hash"}
+    else:
+        # File-based storage: merge into settings.json
+        settings_path = Path(ROOT) / "data" / "settings.json"
+        ensure_directories()
+        if settings_path.is_file():
+            with open(settings_path, "r", encoding="utf-8") as f:
+                settings = json.load(f)
+        else:
+            settings = {}
+        # Load existing users from settings if present
+        existing_users = settings.get("_users", [])
+        for u in existing_users:
+            if u["email"] == email:
+                raise ValueError("Email already registered")
+        hashed = _hash_password(password)
+        new_user_entry = {"email": email, "password_hash": hashed}
+        existing_users.append(new_user_entry)
+        settings["_users"] = existing_users
+        settings["updated_at"] = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        with open(settings_path, "w", encoding="utf-8") as f:
+            json.dump(settings, f, indent=2)
+        return {"email": email, "registered": True}
+
+
+def authenticate_user(email: str, password: str) -> dict | None:
+    """Authenticate a user. Returns user dict without password hash, or None."""
+    if database.enabled():
+        users_coll = _db["users"]
+        user_doc = users_coll.find_one({"email": email})
+        if not user_doc or not _verify_password(password, user_doc["password_hash"]):
+            return None
+        return {k: v for k, v in user_doc.items() if k != "password_hash"}
+    else:
+        # File-based: check settings.json
+        settings_path = Path(ROOT) / "data" / "settings.json"
+        if not settings_path.is_file():
+            return None
+        with open(settings_path, "r", encoding="utf-8") as f:
+            settings = json.load(f)
+        users = settings.get("_users", [])
+        for u in users:
+            if u["email"] == email and _verify_password(password, u["password_hash"]):
+                return {"email": u["email"], "authenticated": True}
+        return None

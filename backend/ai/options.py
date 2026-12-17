@@ -9,7 +9,7 @@ SCHEMA = {
         "confidence": [.30, .05, .95],
         "iou": [.60, .1, .95],
         "image_size": [480, [320, 416, 480, 640]],
-        "tracking": [True], "pose": [True], "pose_every_samples": [1, 1, 12],
+        "tracking": [True], "pose": [False], "pose_every_samples": [1, 1, 12],
         "keypoint_confidence": [.5, .1, .95],
         "classes": [[], ["person","chair","laptop","backpack","handbag","suitcase","cell phone",
                          "bottle","cup","book","dining table","tv","bus","car","truck","bicycle","dog","cat"]],

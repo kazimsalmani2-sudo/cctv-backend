@@ -54,9 +54,10 @@ class Vision:
         self.timeline = []
         self.stride = 1
         self.last = None
-        self.file = (folder/"detections.csv").open("w", newline="", encoding="utf8")
-        self.writer = csv.DictWriter(self.file, fieldnames=FIELDS, extrasaction="ignore")
-        self.writer.writeheader()
+        self.file = (folder/"detections.csv").open("w", newline="", encoding="utf8") if folder else None
+        self.writer = csv.DictWriter(self.file, fieldnames=FIELDS, extrasaction="ignore") if self.file else None
+        if self.writer:
+            self.writer.writeheader()
 
     def analyze(self, frame, canvas, timestamp, index):
         h,w = frame.shape[:2]
@@ -91,13 +92,15 @@ class Vision:
             blur_heads(canvas,people)
         self.room.draw(canvas)
         for r in rows:
-            self.writer.writerow({**r, "points":json.dumps(r.get("points",[]))})
+            if self.writer:
+                self.writer.writerow({**r, "points":json.dumps(r.get("points",[]))})
             self.draw(canvas,r)
         cv2.putText(canvas, f"Visible: {len(people)}", (12,h-15), cv2.FONT_HERSHEY_SIMPLEX,.7,(100,245,130),2)
         if c["evidence"]:
             for event in new_events:
                 if cv2.imwrite(str(self.folder/(event["event_id"]+".jpg")), canvas):
                     event["evidence"] = True
+        return rows
 
     def draw(self, canvas, r):
         c = self.cfg
@@ -143,5 +146,6 @@ class Vision:
                     person_tracks=sum(t["label"]=="person" for t in tracks), **self.models.info)
 
     def close(self):
-        self.file.close()
+        if self.file:
+            self.file.close()
         self.models.close()

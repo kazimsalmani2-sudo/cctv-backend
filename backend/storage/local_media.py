@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from backend import config_manager as config
+from backend.processing import live_camera
 from backend.storage import data_manager, sessions
 
 SECRET = secrets.token_bytes(32)
@@ -42,8 +43,57 @@ def ticket(identifier, kind, download=False):
     return f"/local/{value}/{sign(value)}"
 
 
+def live_ticket(kind, snapshot=False):
+    if kind not in ("original", "processed"):
+        return None
+    mode = "live-snap" if snapshot else "live"
+    expires = (int(time.time()) // 600 + 12) * 600
+    value = f"{mode}/{kind}/{expires}"
+    return f"/{value}/{sign(value)}"
+
+
+def _serve_live(handler, mode, kind, expires, mac):
+    if kind not in ("original", "processed"):
+        return handler.reply(404)
+    if not hmac.compare_digest(sign(f"{mode}/{kind}/{expires}"), mac) or int(expires) < time.time():
+        return handler.reply(403)
+    if mode == "live-snap":
+        payload = live_camera.latest_jpeg(kind)
+        if not payload:
+            return handler.reply(404)
+        return handler.reply(200, payload, "image/jpeg")
+
+    handler.send_response(200)
+    handler.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+    handler.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+    handler.send_header("Pragma", "no-cache")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.end_headers()
+
+    seq = 0
+    try:
+        while True:
+            next_seq, payload, running = live_camera.wait_next_jpeg(kind, seq, timeout=0.5)
+            if payload and next_seq != seq:
+                seq = next_seq
+                header = (
+                    b"--frame\r\n"
+                    b"Content-Type: image/jpeg\r\n"
+                    + f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii")
+                )
+                handler.wfile.write(header + payload + b"\r\n")
+                handler.wfile.flush()
+            if not running:
+                break
+    except (ConnectionError, TimeoutError, OSError):
+        return
+
+
 def serve(handler):
-    parts = handler.path.split("/")
+    parts = handler.path.split("?", 1)[0].split("/")
+    if len(parts) == 5 and parts[1] in ("live", "live-snap"):
+        _, mode, kind, expires, mac = parts
+        return _serve_live(handler, mode, kind, expires, mac)
     if len(parts)!=7 or parts[1]!="local":
         return handler.reply(404)
     _,_,identifier,kind,download,expires,mac = parts

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import time
 import logging
 import shutil
@@ -21,8 +22,8 @@ from backend.processing import motion_detector, video_validator
 ProgressCallback = Callable[[float, int, int, str], None]
 
 CODEC_CANDIDATES: list[tuple[str, str, str]] = [
+    ("avc1", ".mp4", "H.264 MP4 (Browser-native HTML5 playback)"),
     ("VP80", ".webm", "VP8 WebM (Browser-native HTML5 playback)"),
-    ("avc1", ".mp4", "H.264 MP4 (Requires OpenH264/FFmpeg system library)"),
     ("mp4v", ".mp4", "MPEG-4 MP4 fallback (Downloadable; browser playback may require transcoding)"),
     ("MJPG", ".avi", "Motion JPEG AVI fallback (OpenCV compatible; download to view externally)"),
 ]
@@ -102,11 +103,13 @@ def process_video(
 
     settings = config_manager.load_settings()
     sample_rate = max(1, int(settings.get("frame_sampling_rate", 2)))
+    target_fps = float(settings.get("processing_fps", 10) or 10)
+    max_frame_width = max(320, int(settings.get("max_frame_width", 854) or 854))
     sensitivity = int(settings.get("motion_sensitivity", 25))
     min_area = int(settings.get("min_contour_area", 500))
     high_threshold = float(settings.get("high_motion_threshold", 12.0))
     algorithm = str(settings.get("motion_algorithm", "Frame Differencing"))
-    target_res_label = str(settings.get("processing_resolution", "720p (1280x720)"))
+    target_res_label = str(settings.get("processing_resolution", "854px Max Width"))
 
     run_id = f"run_{uuid.uuid4().hex[:10]}"
     folder = sessions.directory(run_id)
@@ -161,6 +164,7 @@ def process_video(
             raise RuntimeError("Failed to open video stream during processing.")
 
         fps = float(validation.metadata.get("fps", 25.0)) or 25.0
+        effective_fps = max(1.0, min(fps, target_fps)) if target_fps > 0 else fps
         total_frames = max(1, int(validation.metadata.get("frame_count", 1)))
 
         detector = motion_detector.MotionDetector(
@@ -170,124 +174,146 @@ def process_video(
             algorithm=algorithm,
         )
 
-        frame_idx = 0
+        raw_idx = 0
+        kept_idx = 0
         sampled_count = 0
+        next_keep_time = 0.0
         last_annotated: np.ndarray | None = None
         last_progress_emit = 0.0
+        loop_t0 = time.perf_counter()
 
         while True:
             if control:
-                control.checkpoint(frame_idx,total_frames,fps)
-            ret, frame = cap.read()
-            if not ret or frame is None:
+                control.checkpoint(raw_idx, total_frames, fps)
+            if not cap.grab():
                 break
 
-            resized = motion_detector.resize_frame_for_processing(frame, target_res_label)
-            if writer is None:
-                out_h, out_w = resized.shape[:2]
-                writer, out_path, output_codec, codec_note = _open_browser_writer(
-                    folder=folder,
-                    fps=fps,
-                    frame_size=(out_w, out_h),
-                )
+            raw_timestamp = raw_idx / fps
+            if kept_idx == 0 or raw_timestamp + 1e-6 >= next_keep_time:
+                ret, frame = cap.retrieve()
+                if not ret or frame is None:
+                    break
 
-                # Some OpenCV-readable source codecs cannot play in Chromium.
-                preview_path = config_manager.PROCESSED_DIR / f"{video_id}_source.webm"
-                if (validation.metadata.get("codec","").lower() not in {"avc1","h264","vp80","vp90"}
-                        and not preview_path.exists()):
-                    preview_tmp = folder/"source.webm"
-                    preview = cv2.VideoWriter(str(preview_tmp),cv2.VideoWriter_fourcc(*"VP80"),fps,(out_w,out_h))
-                    if not preview.isOpened():
-                        preview.release()
-                        preview = None
-            if preview is not None:
-                preview.write(resized)
-            if frame_idx % sample_rate == 0 or last_annotated is None:
-                timestamp_sec = round(frame_idx / fps, 3)
-                timestamp_str = format_timestamp(timestamp_sec)
-                result = detector.analyze_frame(
-                    frame=resized,
-                    timestamp_str=timestamp_str,
-                    frame_index=frame_idx,
+                resized = motion_detector.resize_frame_for_processing(
+                    frame, target_res_label, max_width=max_frame_width
                 )
-                last_annotated = resized.copy() if engine else result.annotated_frame
-                if engine:
-                    engine.analyze(resized, last_annotated, timestamp_sec, frame_idx)
-                sampled_count += 1
+                del frame
 
-                metrics_rows.append(
-                    {
-                        "metric_id": f"m_{run_id}_{frame_idx}",
-                        "video_id": video_id,
-                        "frame_index": frame_idx,
-                        "timestamp_sec": timestamp_sec,
-                        "timestamp_str": timestamp_str,
-                        "motion_percent": result.motion_percent,
-                        "motion_pixels": result.motion_pixels,
-                        "contour_count": result.contour_count,
-                        "avg_brightness": result.avg_brightness,
-                        "min_brightness": result.min_brightness,
-                        "max_brightness": result.max_brightness,
-                        "motion_level": result.motion_level,
-                    }
-                )
+                if writer is None:
+                    out_h, out_w = resized.shape[:2]
+                    writer, out_path, output_codec, codec_note = _open_browser_writer(
+                        folder=folder,
+                        fps=effective_fps,
+                        frame_size=(out_w, out_h),
+                    )
 
-                if (
-                    result.contour_count > 0
-                    and result.motion_level in ("Moderate", "High", "Critical")
-                    and (timestamp_sec - last_motion_event_sec >= 0.8)
-                ):
-                    last_motion_event_sec = timestamp_sec
-                    bbox_summary = "; ".join(f"{x},{y},{w}x{h}" for x, y, w, h in result.bboxes[:4])
-                    event_rows.append(
+                    # Some OpenCV-readable source codecs cannot play in Chromium.
+                    preview_path = config_manager.PROCESSED_DIR / f"{video_id}_source.webm"
+                    if (validation.metadata.get("codec","").lower() not in {"avc1","h264","vp80","vp90"}
+                            and not preview_path.exists()):
+                        preview_tmp = folder/"source.webm"
+                        preview = cv2.VideoWriter(str(preview_tmp),cv2.VideoWriter_fourcc(*"VP80"),effective_fps,(out_w,out_h))
+                        if not preview.isOpened():
+                            preview.release()
+                            preview = None
+                if preview is not None:
+                    preview.write(resized)
+                if kept_idx % sample_rate == 0 or last_annotated is None:
+                    timestamp_sec = round(raw_timestamp, 3)
+                    timestamp_str = format_timestamp(timestamp_sec)
+                    result = detector.analyze_frame(
+                        frame=resized,
+                        timestamp_str=timestamp_str,
+                        frame_index=raw_idx,
+                    )
+                    last_annotated = resized.copy() if engine else result.annotated_frame
+                    if engine:
+                        engine.analyze(resized, last_annotated, timestamp_sec, raw_idx)
+                    sampled_count += 1
+
+                    metrics_rows.append(
                         {
-                            "event_id": f"evt_{uuid.uuid4().hex[:10]}",
+                            "metric_id": f"m_{run_id}_{raw_idx}",
                             "video_id": video_id,
-                            "filename": str(video.get("original_filename", "")),
+                            "frame_index": raw_idx,
                             "timestamp_sec": timestamp_sec,
                             "timestamp_str": timestamp_str,
-                            "frame_index": frame_idx,
                             "motion_percent": result.motion_percent,
+                            "motion_pixels": result.motion_pixels,
                             "contour_count": result.contour_count,
-                            "bbox_summary": bbox_summary,
-                            "severity": result.motion_level,
-                            "created_at": config_manager.utc_now_iso(),
+                            "avg_brightness": result.avg_brightness,
+                            "min_brightness": result.min_brightness,
+                            "max_brightness": result.max_brightness,
+                            "motion_level": result.motion_level,
                         }
                     )
 
-                if result.motion_level in ("High", "Critical") and not high_motion_notified:
-                    high_motion_notified = True
-                    notification_manager.add_notification(
-                        category="High Motion Level",
-                        title="High Motion Level Detected",
-                        message=(
-                            f"Peak activity ({result.motion_percent:.1f}%) detected at {timestamp_str} "
-                            f"in '{video.get('original_filename', video_id)}'."
-                        ),
-                        level="warning",
-                        video_id=video_id,
-                    )
+                    if (
+                        result.contour_count > 0
+                        and result.motion_level in ("Moderate", "High", "Critical")
+                        and (timestamp_sec - last_motion_event_sec >= 0.8)
+                    ):
+                        last_motion_event_sec = timestamp_sec
+                        bbox_summary = "; ".join(f"{x},{y},{w}x{h}" for x, y, w, h in result.bboxes[:4])
+                        event_rows.append(
+                            {
+                                "event_id": f"evt_{uuid.uuid4().hex[:10]}",
+                                "video_id": video_id,
+                                "filename": str(video.get("original_filename", "")),
+                                "timestamp_sec": timestamp_sec,
+                                "timestamp_str": timestamp_str,
+                                "frame_index": raw_idx,
+                                "motion_percent": result.motion_percent,
+                                "contour_count": result.contour_count,
+                                "bbox_summary": bbox_summary,
+                                "severity": result.motion_level,
+                                "created_at": config_manager.utc_now_iso(),
+                            }
+                        )
 
-            writer.write(last_annotated)
-            frame_idx += 1
+                    if result.motion_level in ("High", "Critical") and not high_motion_notified:
+                        high_motion_notified = True
+                        notification_manager.add_notification(
+                            category="High Motion Level",
+                            title="High Motion Level Detected",
+                            message=(
+                                f"Peak activity ({result.motion_percent:.1f}%) detected at {timestamp_str} "
+                                f"in '{video.get('original_filename', video_id)}'."
+                            ),
+                            level="warning",
+                            video_id=video_id,
+                        )
+
+                writer.write(last_annotated)
+                del resized
+                kept_idx += 1
+                next_keep_time = kept_idx / effective_fps
+
+            raw_idx += 1
 
             now = time.perf_counter()
-            if progress_callback is not None and (now - last_progress_emit >= 0.1 or frame_idx >= total_frames):
+            if progress_callback is not None and (now - last_progress_emit >= 0.1 or raw_idx >= total_frames):
                 last_progress_emit = now
-                pct = min(0.99, frame_idx / float(max(total_frames, frame_idx)))
+                denom = float(max(total_frames, raw_idx))
+                pct = min(0.99, raw_idx / denom)
+                active_elapsed = max(0.001, now - loop_t0 - (control.paused if control else 0.0))
+                eta_text = ""
+                if raw_idx >= 2 and active_elapsed >= 0.5:
+                    eta_sec = max(0.0, (denom - raw_idx) / (raw_idx / active_elapsed))
+                    eta_text = f" · ETA ~{int(round(eta_sec))}s"
                 progress_callback(
                     pct,
-                    frame_idx,
-                    max(total_frames, frame_idx),
-                    f"Processing frame {frame_idx}/{max(total_frames, frame_idx)} ({sampled_count} analyzed)...",
+                    raw_idx,
+                    max(total_frames, raw_idx),
+                    f"Frame {raw_idx}/{max(total_frames, raw_idx)} ({kept_idx} @ {effective_fps:.0f} FPS, {sampled_count} analyzed){eta_text}",
                 )
 
-        if frame_idx == 0 or out_path is None:
+        if kept_idx == 0 or out_path is None:
             raise RuntimeError("No frames were processed from the uploaded video.")
 
         if control:
             control.finish()
-        if total_frames > 1 and frame_idx < total_frames * .95:
+        if total_frames > 1 and raw_idx < total_frames * .95:
             raise ValueError("The video ended early. Check the source for damaged frames.")
         elapsed_sec = max(.001, round(time.perf_counter() - t0 - (control.paused if control else 0), 3))
         completed_at = config_manager.utc_now_iso()
@@ -340,7 +366,7 @@ def process_video(
             "started_at": started_at,
             "completed_at": completed_at,
             "processing_duration_sec": elapsed_sec,
-            "frames_total": frame_idx,
+            "frames_total": kept_idx,
             "frames_sampled": sampled_count,
             "sample_rate": sample_rate,
             "target_resolution": target_res_label,
@@ -360,9 +386,11 @@ def process_video(
             "status": "Completed",
             "processed_at": completed_at,
             "processing_duration_sec": elapsed_sec,
-            "frames_total": frame_idx,
+            "frames_total": kept_idx,
+            "source_frames_total": raw_idx,
             "frames_sampled": sampled_count,
             "sample_rate": sample_rate,
+            "processing_fps_target": effective_fps,
             "output_codec": output_codec,
             "codec_note": codec_note,
             "processed_path": str(out_path),
@@ -370,7 +398,7 @@ def process_video(
             "max_motion_percent": max_motion,
             "avg_brightness": avg_brightness,
             "motion_events_detected": len(event_rows),
-            "processing_fps": round(frame_idx/elapsed_sec,2),
+            "processing_fps": round(kept_idx/elapsed_sec,2),
             "source_fps": fps,
             "resolution": [out_w,out_h],
             "ai_status": engine.cfg["detector"] if engine else "Motion only",
@@ -403,7 +431,7 @@ def process_video(
                 f"Completed processing '{video.get('original_filename', video_id)}' "
                 f"in {elapsed_sec:.2f}s ({output_codec})."
             ),
-            details=f"Frames={frame_idx} | Sampled={sampled_count} | Events={len(event_rows)}",
+            details=f"Frames={kept_idx}/{raw_idx} @ {effective_fps:.0f} FPS | Sampled={sampled_count} | Events={len(event_rows)}",
         )
 
         notification_manager.add_notification(
@@ -418,12 +446,12 @@ def process_video(
         )
 
         if progress_callback is not None:
-            progress_callback(1.0, frame_idx, frame_idx, "Processing complete.")
+            progress_callback(1.0, raw_idx, raw_idx, "Processing complete.")
 
         return {
             "ok": True,
             "summary": summary_payload,
-            "message": f"Processed {frame_idx} frames in {elapsed_sec:.2f}s.",
+            "message": f"Processed {kept_idx} frames ({sampled_count} analyzed) in {elapsed_sec:.2f}s.",
         }
 
     except Cancelled:
@@ -491,3 +519,4 @@ def process_video(
             engine.close()
         if not committed and folder.exists():
             shutil.rmtree(folder, ignore_errors=True)
+        gc.collect()
