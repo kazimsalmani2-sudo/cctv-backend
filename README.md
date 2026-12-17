@@ -8,6 +8,10 @@ The local API handles CCTV uploads, motion detection, analytics, reports and not
 
 ## Run from this repository in PowerShell
 
+From this folder, `npm i` installs the Python requirements and verifies or downloads the three model files. With the sibling cctv-frontend present, `npm start` launches the dashboard on http://127.0.0.1:8501. The frontend starts the API after login if needed. Use `npm run backend` for the API alone. Python must be on PATH.
+
+Alternatively, run the Python service directly without npm.
+
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1

@@ -22,6 +22,7 @@ def dashboard(timeout=20):
     """AppTest cannot play the browser intro. Use its supported skip URL."""
     app = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=timeout)
     app.query_params["intro"] = "0"
+    app.session_state["vp_user"] = {"name": "Test operator"}
     return app
 
 

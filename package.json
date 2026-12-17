@@ -1,0 +1,9 @@
+{
+  "name": "cctv-backend",
+  "private": true,
+  "scripts": {
+    "postinstall": "python run.py install",
+    "start": "python run.py start",
+    "backend": "python run.py backend"
+  }
+}
